@@ -1,0 +1,54 @@
+#!/bin/sh
+# ObsidianのMarkdownを、日本語組版のPDFにする。使い方は kumihan だけで出る。
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+die() { echo "$*" >&2; exit 1; }
+
+if command -v podman >/dev/null; then engine=podman user=
+elif command -v docker >/dev/null; then engine=docker user="--user $(id -u):$(id -g)"
+else die "podmanが入っていません"; fi
+
+# 版の指定があれば、その版の一式を取り出して使う。なければ今の作業フォルダーを使う。
+use_version() {
+  kit=$here
+  [ -n "$1" ] || return 0
+  git -C "$here" rev-parse -q --verify "refs/tags/$1" >/dev/null || die "版 $1 がありません。git -C $here fetch --tags の後でやり直してください"
+  kit=$(mktemp -d); trap 'rm -rf "$kit"' EXIT
+  git -C "$here" archive "refs/tags/$1" | tar -x -C "$kit"
+}
+# イメージの名前はDockerfileの中身で決まる。Dockerfileが同じ版どうしは同じイメージを使う。
+need_image() {
+  image=localhost/kumihan:$(sha256sum "$kit/Dockerfile" | cut -c1-12)
+  [ "${1:-}" != force ] && $engine image inspect "$image" >/dev/null 2>&1 && return 0
+  echo "コンテナのイメージを作ります。初回だけで、数分かかります。" >&2
+  $engine build ${KUMIHAN_BUILD_ARGS:-} -t "$image" -f "$kit/Dockerfile" "$kit" >&2
+}
+run() { $engine run --rm --network none $user -v "$kit:/kumihan:ro" "$@"; }
+
+case "${1:-}" in
+pdf)
+  [ $# -ge 2 ] && [ -f "$2" ] || die "使い方：kumihan pdf 原稿.md [出力.pdf]"
+  note=$(readlink -f "$2"); dir=$(dirname "$note"); root=$dir
+  while [ "$root" != / ] && [ ! -e "$root/.git" ] && [ ! -e "$root/.obsidian" ]; do root=$(dirname "$root"); done
+  [ "$root" != / ] || root=$dir
+  out=${3:-${KUMIHAN_OUT:-$HOME/PDF}/$(basename "$note" .md).pdf}
+  mkdir -p "$(dirname "$out")"; out=$(readlink -f "$(dirname "$out")")/$(basename "$out")
+  version=${KUMIHAN_VERSION:-}
+  [ -n "$version" ] || [ ! -f "$root/.kumihan-version" ] || version=$(tr -d '[:space:]' < "$root/.kumihan-version")
+  use_version "$version"; need_image
+  run -v "$root:/vault:ro" -v "$(dirname "$out"):/out" "$image" /kumihan/bin/md2pdf "${note#"$root"/}" "$(basename "$out")"
+  echo "$out${version:+（版 $version）}"
+  ;;
+build) use_version "${2:-}"; need_image force; $engine run --rm --network none "$image" cat /versions.txt | grep -E '^(texlive-(luatex|lang-japanese)|pandoc|fonts-noto-cjk) ' ;;
+test)
+  use_version "${2:-}"; need_image
+  out=${KUMIHAN_OUT:-$HOME/PDF}/見本; mkdir -p "$out"
+  run -v "$out:/out" "$image" /kumihan/test/run
+  echo "$out"
+  ;;
+*) cat <<'H'
+kumihan pdf 原稿.md [出力.pdf]  PDFにする。出力を省くと ~/PDF/原稿の名前.pdf
+kumihan test [版]               見本を全部の版面で出し、行のずれと字の重なりを測る
+kumihan build [版]              コンテナのイメージを作り直す
+H
+esac

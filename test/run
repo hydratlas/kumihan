@@ -1,0 +1,14 @@
+#!/bin/sh
+# コンテナの中で動く。見本を全部の判型と段組で出し、行の位置と字の重なりを測る。1つでも外れれば失敗にする。
+set -eu
+export KUMIHAN_VAULT_DIR=$(mktemp -d)
+trap 'rm -rf "$KUMIHAN_VAULT_DIR"' EXIT
+python3 /kumihan/test/make_sample.py "$KUMIHAN_VAULT_DIR"
+for paper in A5 B5 A4; do                            # 2つずつ同時に組む
+  pids=
+  for col in 1 2; do
+    KUMIHAN_PAPER=$paper KUMIHAN_COLUMNS=$col /kumihan/bin/md2pdf 見本.md "見本-$paper-${col}段.pdf" 2>/dev/null & pids="$pids $!"
+  done
+  for p in $pids; do wait "$p" || { echo "$paper を組めませんでした" >&2; exit 1; }; done
+done
+python3 /kumihan/test/measure.py /out/見本-*.pdf

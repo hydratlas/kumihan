@@ -1,0 +1,9 @@
+\documentclass[twoside,hanging_punctuation,$classoptions$]{jlreq}
+\usepackage{kumihan}
+\usepackage[hidelinks,unicode]{hyperref}
+\hypersetup{pdftitle={$pdftitle$}}
+\begin{document}
+$if(title)$\kumititle{$title$}{$for(author)$$author$$sep$、$endfor$}{$date$}
+$endif$
+$body$
+\end{document}

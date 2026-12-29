@@ -1,0 +1,21 @@
+#!/bin/sh
+# コンテナの中で動く。/vault の原稿を読み、/out にPDFを書く。スタイルは /kumihan から読む。
+# 使い方：md2pdf 保管庫からの原稿のパス 出力の名前
+set -eu
+vault=${KUMIHAN_VAULT_DIR:-/vault}; src="$vault/$1"; out="/out/$2"; style=/kumihan/style
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+export KUMIHAN_VAULT="$vault" KUMIHAN_SRCDIR="$(dirname "$src")" KUMIHAN_NAME="$(basename "$src" .md)" KUMIHAN_WORK="$work"
+export TEXINPUTS="$style:" max_print_line=1000 PANGO_LANGUAGE=ja
+pandoc -f "$style/obsidian.lua" -t latex --wrap=none --template "$style/template.latex" -o "$work/a.tex" "$src"
+cd "$work"
+for i in 1 2 3; do
+  if ! lualatex -interaction=nonstopmode -halt-on-error a.tex >/dev/null 2>&1; then
+    echo "PDFにできませんでした。TeXの記録の要点：" >&2
+    grep -A6 '^!' a.log >&2 || tail -20 a.log >&2
+    exit 1
+  fi
+  grep -q 'Rerun\|undefined references' a.log || [ "$i" -lt 2 ] || break
+done
+grep -o 'Missing character: There is no .*' a.log | sort | uniq -c | sed 's/^/注意：書体にない字があります：/' >&2 || true
+[ -z "${KUMIHAN_KEEP_TEX:-}" ] || cp a.tex a.log /out/
+cp a.pdf "$out"

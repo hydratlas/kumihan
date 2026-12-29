@@ -1,0 +1,224 @@
+% 日本語組版のスタイル。すべての文書がこの1つを読む。
+% 考え方：基本版面の行の位置を先に決め、どの要素も「行送りの整数倍」の高さにして流し込む。
+% こうすると、紙の表と裏、二段組の左と右で行がずれない。
+\ProvidesPackage{kumihan}[2026/12/29 日本語組版]
+\RequirePackage[match]{luatexja-fontspec}
+\RequirePackage{luatexja-ruby}
+\RequirePackage{graphicx,amsmath,amssymb,xurl}
+\RequirePackage[bottom]{footmisc}
+
+%% ---- 書体 ----
+% 本文は、かなをさらら明朝 Light、ほか（漢字、約物、数字、欧文）をNoto Serif CJK JP Lightで組む。ベタ組。
+% 別の欧文書体は混ぜない。和文の書体に斜体はないので、欧文の強調は立体のまま。太字はゴシックにする。
+\newcommand{\kumi@body}{NotoSerifCJK-Light.ttc}
+\newcommand{\kumi@gothic}{NotoSansCJK-Regular.ttc}
+\setmainfont{\kumi@body}[FontIndex=0,BoldFont=\kumi@gothic,ItalicFont=\kumi@body,BoldItalicFont=\kumi@gothic]
+\setmainjfont{\kumi@body}[FontIndex=0,BoldFont=\kumi@gothic,BoldFeatures={FontIndex=0},
+  UprightFeatures={AltFont={{Range={"3041-"309F,"30A1-"30FA,"30FC-"30FF,"31F0-"31FF},Font=SararaL.otf}}}]
+\setsansfont{\kumi@gothic}[FontIndex=0,BoldFont=\kumi@gothic,ItalicFont=\kumi@gothic]
+\setsansjfont{\kumi@gothic}[FontIndex=0,BoldFont=\kumi@gothic,BoldFeatures={FontIndex=0}]
+% 見出しは、字ごとの幅（palt）と字の組ごとの詰め（kern）を使う詰め組。大見出しと表題はBold、ほかはMedium
+\newcommand{\kumi@newheadfont}[3]{%
+  \newfontfamily#1{#3}[BoldFont=#3,ItalicFont=#3,Kerning=On]%
+  \newjfontfamily#2{#3}[BoldFont=#3,YokoFeatures={JFM=prop},Kerning=On,RawFeature=+palt]}
+\kumi@newheadfont\kumi@Blatin\kumi@Bja{HaranoAjiGothic-Bold.otf}
+\kumi@newheadfont\kumi@Mlatin\kumi@Mja{HaranoAjiGothic-Medium.otf}
+\newcommand{\kumiheadB}{\normalfont\kumi@Blatin\kumi@Bja}
+\newcommand{\kumiheadM}{\normalfont\kumi@Mlatin\kumi@Mja}
+% 詰め組の行が始め括弧で始まるとき、括弧の左の空きを取る。空きを詰める量が前の行の終わりに残るので、次の行の頭へ移す
+\directlua{
+  local kern, glue, penalty = node.id("kern"), node.id("glue"), node.id("penalty")
+  luatexbase.add_to_callback("post_linebreak_filter", function(head)
+    local lost
+    for line in node.traverse_id(node.id("hlist"), head) do
+      if lost then
+        local at = line.head
+        while at and at.id \string~= node.id("glyph") and at.id \string~= node.id("hlist") do at = at.next end
+        if at then line.head = node.insert_before(line.head, at, lost) end
+        lost = nil
+      end
+      local t = node.tail(line.head)
+      while t and (t.id == glue or t.id == penalty) do t = t.prev end
+      if t and t.id == kern and t.subtype == 0 and t.kern < -0.3 * tex.sp("1em") then
+        lost = node.copy(t)
+      end
+    end
+    return head
+  end, "kumihan.linehead")}
+\setmonofont{NotoSansCJK-Regular.ttc}[FontIndex=5]
+\setmonojfont{NotoSansCJK-Regular.ttc}[FontIndex=5]
+
+% 見出しの「：1943」のような所に、和文と欧文の間の空きを入れない
+\ltjsetparameter{jaxspmode={"FF1A,0},jaxspmode={"FF1B,0},jaxspmode={"30FB,0}}
+
+%% ---- 行の位置を動かさない ----
+\newdimen\kumi@bl \newdimen\kumi@ts
+% 下端をそろえるための伸び縮みをさせない。段落の間も空けない。
+\raggedbottom
+\setlength{\parskip}{0pt}
+% 欧文の文の終わりの空きを、語の間と同じにする。
+\frenchspacing
+% ルビ、上付き文字、背の高い数式があっても、行送りを広げない。
+\AtBeginDocument{\normalsize\setlength{\lineskiplimit}{-\maxdimen}\kumi@bl=\baselineskip}
+% 段の先頭の行にルビがあっても最初の行の位置が下がらないよう、\topskip をルビの高さより大きくする。
+\kumi@ts=\topskip
+\setlength{\topskip}{14pt}
+\addtolength{\textheight}{\dimexpr\topskip-\kumi@ts\relax}
+\addtolength{\topmargin}{\dimexpr\kumi@ts-\topskip\relax}
+\jlreqsetup{itemization_beforeafter_space=0pt,itemization_itemsep=0pt,itemization_labelsep={enumerate=.5\zw},quote_beforeafter_space=1\baselineskip}
+\providecommand{\tightlist}{}
+% やることの四角と文字の間を少し空ける
+\let\kumi@square\square \let\kumi@boxtimes\boxtimes
+\renewcommand{\square}{\kumi@square\kern.3em}
+\renewcommand{\boxtimes}{\kumi@boxtimes\kern.3em}
+
+%% ---- 高さが行の整数倍の箱 ----
+\newbox\kumi@box \newcount\kumi@n \newdimen\kumi@d
+% \kumi@put{行数}{中身}：1行目の位置を版面に合わせて、n行分の箱を置く
+\newcommand{\kumi@put}[2]{%
+  \par
+  \ifdim\prevdepth>-1000pt \kern-\prevdepth \fi
+  \if@nobreak\nobreak\fi
+  \vskip\dimexpr\kumi@bl-\topskip\relax
+  \nointerlineskip
+  \vbox to\dimexpr#1\kumi@bl-\kumi@bl+\topskip\relax{#2}%
+  \prevdepth=0pt
+}
+% 図や数式：中身の高さを測り、前後に半行ほどの空きがある行数に丸める
+\newenvironment{gridblock}{%
+  \par
+  \setbox\kumi@box=\vbox\bgroup
+    \hsize=\linewidth \parindent=0pt \parskip=0pt \lineskiplimit=0pt
+}{%
+  \par\egroup
+  \kumi@d=\dimexpr\ht\kumi@box+\dp\kumi@box\relax
+  \kumi@n=\numexpr(\dimexpr\kumi@d+\kumi@bl-2sp\relax)/\kumi@bl\relax
+  \kumi@d=\dimexpr(\kumi@n\kumi@bl+\kumi@bl-\kumi@d-.76em)/2-\kumi@bl+\topskip\relax
+  \ifdim\kumi@d<0pt \kumi@d=0pt \fi
+  \kumi@put{\kumi@n}{\vskip\kumi@d\box\kumi@box\vss}%
+  \@nobreakfalse\par
+}
+\newcommand{\kumiskip}{\par\ifdim\prevdepth>-1000pt \vskip\kumi@bl\fi}
+
+%% ---- 見出し ----
+% 見出しの文字も版面の行に置く。大見出しは前後に1行、中見出しは前に1行空け、小見出しは空けない。
+% 何行になる長い見出しでも重ならない。段の先頭では前の空きを取る。
+\AtBeginDocument{%
+  \def\kumi@heading#1#2#3#4#5#6{\@startsection{#1}{#2}{0pt}{#3}{#4}{#6\raggedright\fontsize{#5}{\kumi@bl}\selectfont\lineskiplimit=-\maxdimen}}%
+  \renewcommand{\section}{\kumi@heading{section}{1}{\kumi@bl}{\kumi@bl}{4.25mm}{\kumiheadB}}%
+  \renewcommand{\subsection}{\kumi@heading{subsection}{2}{\kumi@bl}{1sp}{3.5mm}{\kumiheadM}}%
+  \renewcommand{\subsubsection}{\kumi@heading{subsubsection}{3}{0pt}{1sp}{3.25mm}{\kumiheadM}}%
+  \renewcommand{\paragraph}{\kumi@heading{paragraph}{4}{0pt}{1sp}{3.25mm}{\kumiheadM}}%
+  \renewcommand{\subparagraph}{\kumi@heading{subparagraph}{5}{0pt}{1sp}{3.25mm}{\kumiheadM}}}
+
+%% ---- 図 ----
+% \kumifigure{ファイル}{幅の希望}{説明}：大きすぎる図は版面に収まるまで縮める
+\newcommand{\kumifigure}[3]{%
+  \begin{gridblock}\centering
+    \sbox0{\includegraphics[#2]{#1}}%
+    \ifdim\wd0>\linewidth \sbox0{\resizebox{\linewidth}{!}{\usebox0}}\fi
+    \@tempdima=\dimexpr\textheight-4\kumi@bl\relax
+    \ifdim\ht0>\@tempdima \sbox0{\resizebox{!}{\@tempdima}{\usebox0}}\fi
+    \usebox0
+  \end{gridblock}%
+  \if\relax\detokenize{#3}\relax\else
+    \nobreak
+    {\kumi@small\parindent=0pt \leftskip=0pt plus 1fil \rightskip=0pt plus -1fil \parfillskip=0pt plus 2fil #3\par}%
+    \kumiskip
+  \fi
+}
+\newcommand{\kumi@small}{\fontsize{2.75mm}{\kumi@bl}\selectfont\lineskiplimit=-\maxdimen}
+
+%% ---- 表 ----
+% 1行ずつ別の箱にする。段やページをまたぐ長い表は、行と行の間で分かれる。
+\newcommand{\kumicell}[3]{\vtop{\hsize=#1\parindent=0pt \leftskip=0pt \rightskip=0pt \kumi@small
+  \ifx r#2\raggedleft\else\ifx c#2\centering\else\raggedright\fi\fi
+  \leavevmode\vrule width0pt height\topskip depth0pt\relax #3\par}\hskip1em\relax}
+\newif\ifkumi@top \newif\ifkumi@bottom
+\newcommand{\kumirow}[1]{%
+  \setbox\kumi@box=\hbox{#1\unskip}%
+  \kumi@d=\dimexpr\dp\kumi@box-.5\kumi@bl+10sp\relax
+  \kumi@n=\ifdim\dp\kumi@box<\kumi@bl 1\else\numexpr1+\kumi@d/\kumi@bl\relax\fi\relax
+  \@tempdimb=\wd\kumi@box \dp\kumi@box=0pt
+  \kumi@put{\kumi@n}{%
+    \hbox to\linewidth{\hss
+      \ifkumi@top\rlap{\raise\dimexpr.38em+.5\kumi@bl\relax\hbox{\vrule width\@tempdimb height.2pt depth.2pt}}\fi
+      \ifkumi@bottom\rlap{\lower\dimexpr\kumi@n\kumi@bl-.5\kumi@bl-.38em\relax\hbox{\vrule width\@tempdimb height.2pt depth.2pt}}\fi
+      \box\kumi@box\hss}\vss}%
+}
+\newenvironment{kumitable}{\kumiskip}{\kumiskip\@nobreakfalse}
+
+%% ---- コード ----
+% 1行を1つの段落にする。長い行は折り返し、続きを2字分下げる。
+\newenvironment{kumiverb}{\kumiskip\parindent=0pt \raggedright \ttfamily\fontsize{8pt}{\kumi@bl}\selectfont
+  \lineskiplimit=-\maxdimen \leftskip=1em \catcode`\^^M=5 }{\par\kumiskip}
+\newcommand{\kumiverbline}[1]{\hangindent=2em \hangafter=1 \leavevmode #1\strut\par}
+\newcommand{\kumicode}[1]{{\ttfamily\fontsize{.88\dimexpr\f@size pt\relax}{\baselineskip}\selectfont #1}}
+
+%% ---- 脚注の番号 ----
+% 番号のすぐ前の句点や括弧を箱に入れ、その前後で行を分けない
+\newcommand{\kumikeep}[1]{\nobreak\hbox{#1}\nobreak}
+
+%% ---- 区切り、注記の題 ----
+\newcommand{\kumibreak}{\par{\centering ＊\par}}
+\newcommand{\kumicallout}[1]{\noindent{\sffamily #1}\par}
+
+%% ---- 表題 ----
+% 7行取り。表題は上の5行の中央、著者と日付は6行目。長い表題は、入りきるまで行数を増やす
+% 1行に入らない表題は「：」の後（\kumisub）で主題と副題に分け、それぞれの行を近い長さにする。3行以上なら字を小さくする
+\newcommand{\kumisub}{}
+\newcount\kumi@lines
+\newcommand{\kumi@titleset}[2]{\setbox\kumi@box=\vbox{\centering \parindent=0pt \lineskiplimit=-\maxdimen
+  \leftskip=0pt plus 1fil \rightskip=\leftskip \advance\leftskip by \kumi@d \advance\rightskip by \kumi@d
+  \kumiheadB #1\selectfont #2\par \global\kumi@lines=\prevgraf}}
+\newcommand{\kumi@balance}[2]{%
+  \kumi@d=0pt \kumi@titleset{#1}{#2}\kumi@n=\kumi@lines
+  \ifnum\kumi@n>1
+    \loop \advance\kumi@d by .5\zw \kumi@titleset{#1}{#2}\ifnum\kumi@lines=\kumi@n \repeat
+    \advance\kumi@d by -.5\zw \kumi@titleset{#1}{#2}%
+  \fi}
+\def\kumi@split#1\kumisub#2\kumisub#3\@nil{\def\kumi@a{#1}\def\kumi@b{#2}}
+\newcommand{\kumi@stack}[2]{%
+  \kumi@balance{\fontsize{#1}{#2}}{\kumi@a}%
+  \ifx\kumi@b\@empty\else
+    \setbox4=\box\kumi@box \@tempcnta=\kumi@lines
+    \kumi@balance{\fontsize{#1}{#2}}{\kumi@b}\advance\kumi@lines by \@tempcnta
+    \setbox\kumi@box=\vbox{\baselineskip=#2\box4 \vtop{\unvbox\kumi@box}}%
+  \fi}
+\newcommand{\kumi@titlebox}[3]{%
+  \hsize=\textwidth \parindent=0pt \lineskiplimit=-\maxdimen
+  \sbox0{\kumiheadB\fontsize{5mm}{7.5mm}\selectfont #1}%
+  \ifdim\wd0>\textwidth \kumi@split#1\kumisub\kumisub\@nil \else\def\kumi@a{#1}\let\kumi@b\@empty\fi
+  \kumi@stack{5mm}{7.5mm}\ifnum\kumi@lines>2 \kumi@stack{4.25mm}{6.5mm}\fi
+  \kumi@d=\dimexpr\ht\kumi@box+\dp\kumi@box+.5\kumi@bl\relax
+  \kumi@n=5 \loop\ifdim\kumi@d>\kumi@n\kumi@bl \advance\kumi@n by 1 \repeat
+  \vbox to\kumi@n\kumi@bl{\vfil\box\kumi@box\vskip.5\kumi@bl}%
+  \nointerlineskip
+  \vbox to2\kumi@bl{\vskip\topskip\nointerlineskip\hbox to\textwidth{\hss\smash{#2\hskip1\zw #3}\hss}\vss}%
+  \global\advance\kumi@n by 2 }
+\newcommand{\kumititle}[3]{%
+  \setlength{\dbltextfloatsep}{0pt}%
+  \setbox2=\vbox{\kumi@titlebox{#1}{#2}{#3}}%
+  \if@twocolumn\twocolumn[\vbox to\kumi@n\kumi@bl{\unvbox2\vss}]%
+  \else\kumi@put{\kumi@n}{\unvbox2\vss}\fi
+  \thispagestyle{kumihan-first}\markboth{#1}{}%
+}
+
+%% ---- 柱とノンブル ----
+% 左のページの柱は表題、右のページの柱は大見出し。1ページ目は柱なし。
+% 版面の幅に入らない長い柱は、1行に入る所で切って「…」を付ける
+\newcommand{\kumi@fit}[1]{\setbox0=\hbox{#1}%
+  \ifdim\wd0>\textwidth
+    \setbox0=\vbox{\hsize=\dimexpr\textwidth-1\zw\relax \parindent=0pt \rightskip=0pt plus 1fil \parfillskip=0pt
+      \clubpenalty=0 \widowpenalty=0 #1\par}%
+    \vbadness=10000 \splittopskip=0pt
+    \setbox0=\vsplit0 to 1sp
+    \setbox0=\vbox{\unvbox0 \global\setbox1=\lastbox}%
+    \hbox{\unhbox1 \unskip…}%
+  \else\box0 \fi}
+\NewPageStyle{kumihan}{yoko,running_head_position=top-fore_edge,nombre_position=bottom-fore_edge,%
+  font=\fontsize{2.5mm}{3.5mm}\selectfont,odd_running_head={\kumi@fit{\rightmark}},even_running_head={\kumi@fit{\leftmark}}}
+\NewPageStyle{kumihan-first}{yoko,nombre_position=bottom-fore_edge,font=\fontsize{2.5mm}{3.5mm}\selectfont}
+\pagestyle{kumihan}
+\setcounter{secnumdepth}{-1}
+\renewcommand{\sectionmark}[1]{\markright{#1}}
